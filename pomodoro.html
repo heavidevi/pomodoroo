@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pomodoro</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --focus-bg: #0f0f14;
+    --focus-ring: #e8472a;
+    --focus-glow: rgba(232, 71, 42, 0.25);
+    --focus-text: #e8472a;
+    --break-bg: #0a0f0f;
+    --break-ring: #2abeaa;
+    --break-glow: rgba(42, 190, 170, 0.25);
+    --break-text: #2abeaa;
+    --paused-ring: #5a5a72;
+    --paused-text: #8888aa;
+    --surface: rgba(255,255,255,0.04);
+    --border: rgba(255,255,255,0.08);
+    --text-dim: #55556a;
+    --text-mid: #9999b5;
+    --text-bright: #e8e8f0;
+    --radius: 16px;
+    --transition: 0.6s cubic-bezier(0.4,0,0.2,1);
+  }
+
+  html, body {
+    height: 100%;
+    background: var(--focus-bg);
+    color: var(--text-bright);
+    font-family: 'Syne', sans-serif;
+    transition: background var(--transition);
+    overflow-x: hidden;
+  }
+
+  body.is-break { background: var(--break-bg); }
+
+  /* ── GRAIN OVERLAY ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none; z-index: 0;
+  }
+
+  .app {
+    position: relative; z-index: 1;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 32px 20px 48px;
+    gap: 0;
+  }
+
+  /* ── HEADER ── */
+  header {
+    width: 100%; max-width: 480px;
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 40px;
+  }
+
+  .logo {
+    font-size: 13px; font-weight: 700; letter-spacing: 0.2em;
+    text-transform: uppercase; color: var(--text-mid);
+  }
+
+  .settings-btn {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; cursor: pointer;
+    color: var(--text-mid); font-size: 18px; line-height: 1;
+    transition: all 0.2s; user-select: none;
+  }
+  .settings-btn:hover { background: rgba(255,255,255,0.08); color: var(--text-bright); }
+
+  /* ── PHASE BADGE ── */
+  .phase-badge {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.25em;
+    text-transform: uppercase; padding: 5px 14px;
+    border-radius: 100px; border: 1px solid;
+    margin-bottom: 36px;
+    border-color: var(--focus-text);
+    color: var(--focus-text);
+    background: var(--focus-glow);
+    transition: all var(--transition);
+  }
+  .is-break .phase-badge {
+    border-color: var(--break-text); color: var(--break-text);
+    background: var(--break-glow);
+  }
+  .paused .phase-badge {
+    border-color: var(--paused-ring); color: var(--paused-text);
+    background: rgba(90,90,114,0.15);
+  }
+
+  /* ── RING TIMER ── */
+  .ring-wrap {
+    position: relative; width: 280px; height: 280px;
+    margin-bottom: 40px;
+    flex-shrink: 0;
+  }
+
+  @media (min-width: 420px) {
+    .ring-wrap { width: 320px; height: 320px; }
+  }
+
+  .ring-svg {
+    width: 100%; height: 100%;
+    transform: rotate(-90deg);
+    overflow: visible;
+  }
+
+  .ring-bg {
+    fill: none;
+    stroke: rgba(255,255,255,0.06);
+    stroke-width: 5;
+  }
+
+  .ring-progress {
+    fill: none;
+    stroke: var(--focus-text);
+    stroke-width: 5;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 1s linear, stroke var(--transition);
+    filter: drop-shadow(0 0 8px var(--focus-text));
+  }
+  .is-break .ring-progress { stroke: var(--break-text); filter: drop-shadow(0 0 8px var(--break-text)); }
+  .paused .ring-progress { stroke: var(--paused-ring); filter: none; }
+
+  /* Pulse glow behind ring */
+  .ring-glow {
+    position: absolute; inset: -20px;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--focus-glow) 0%, transparent 70%);
+    transition: background var(--transition);
+    animation: pulse 3s ease-in-out infinite;
+    pointer-events: none;
+  }
+  .is-break .ring-glow { background: radial-gradient(circle, var(--break-glow) 0%, transparent 70%); }
+  .paused .ring-glow { animation: none; opacity: 0; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 0.6; transform: scale(1); }
+    50% { opacity: 1; transform: scale(1.06); }
+  }
+
+  .ring-center {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 4px;
+  }
+
+  .countdown {
+    font-family: 'DM Mono', monospace;
+    font-size: clamp(52px, 14vw, 72px);
+    font-weight: 300;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    color: var(--focus-text);
+    transition: color var(--transition);
+    /* smooth digit flip */
+    font-variant-numeric: tabular-nums;
+  }
+  .is-break .countdown { color: var(--break-text); }
+  .paused .countdown { color: var(--paused-text); }
+
+  .cycle-label {
+    font-size: 11px; letter-spacing: 0.1em; color: var(--text-dim);
+    text-transform: uppercase;
+  }
+
+  /* ── CONTROLS ── */
+  .controls {
+    display: flex; flex-direction: row;
+    align-items: center; justify-content: center;
+    gap: 12px;
+    margin-bottom: 44px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    font-family: 'Syne', sans-serif;
+    font-size: 13px; font-weight: 700;
+    letter-spacing: 0.12em; text-transform: uppercase;
+    border: none; cursor: pointer;
+    border-radius: 100px;
+    transition: all 0.2s;
+    user-select: none;
+  }
+
+  .btn-primary {
+    padding: 14px 36px;
+    background: var(--focus-text);
+    color: #0f0f14;
+    box-shadow: 0 0 20px var(--focus-glow), 0 4px 12px rgba(0,0,0,0.4);
+    transition: background var(--transition), box-shadow var(--transition), transform 0.15s;
+  }
+  .is-break .btn-primary {
+    background: var(--break-text);
+    box-shadow: 0 0 20px var(--break-glow), 0 4px 12px rgba(0,0,0,0.4);
+  }
+  .btn-primary:hover { transform: scale(1.04); }
+  .btn-primary:active { transform: scale(0.97); }
+
+  .btn-ghost {
+    padding: 13px 22px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text-mid);
+  }
+  .btn-ghost:hover { background: rgba(255,255,255,0.08); color: var(--text-bright); }
+  .btn-ghost:active { transform: scale(0.97); }
+
+  /* ── SETTINGS PANEL ── */
+  .settings-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.4);
+    backdrop-filter: blur(4px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+    z-index: 999;
+  }
+  .settings-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .settings-panel {
+    position: fixed;
+    right: -360px;
+    top: 0;
+    width: 320px;
+    height: 100vh;
+    background: linear-gradient(180deg, rgba(15,15,20,0.98) 0%, rgba(15,15,20,0.95) 100%);
+    border-left: 1px solid var(--border);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    z-index: 1000;
+    transition: right 0.3s cubic-bezier(0.4,0,0.2,1);
+    overflow-y: auto;
+  }
+  .settings-panel.open { right: 0; }
+
+  .settings-panel h3 {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.2em;
+    text-transform: uppercase; color: var(--text-mid);
+    margin-bottom: 4px;
+  }
+  
+  .settings-close {
+    position: absolute;
+    top: 24px;
+    right: 24px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    cursor: pointer;
+    color: var(--text-mid);
+    font-size: 18px;
+    line-height: 1;
+    transition: all 0.2s;
+    user-select: none;
+  }
+  .settings-close:hover {
+    background: rgba(255,255,255,0.08);
+    color: var(--text-bright);
+  }
+
+  .setting-row {
+    display: flex; align-items: center;
+    justify-content: space-between; gap: 16px;
+  }
+
+  .setting-row label {
+    font-size: 14px; color: var(--text-mid); white-space: nowrap;
+  }
+
+  .setting-row input[type=range] {
+    flex: 1; accent-color: var(--focus-text);
+    cursor: pointer;
+  }
+
+  .setting-val {
+    font-family: 'DM Mono', monospace;
+    font-size: 14px; color: var(--text-bright);
+    min-width: 40px; text-align: right;
+  }
+
+  /* ── HISTORY ── */
+  .history-section {
+    width: 100%; max-width: 480px;
+  }
+
+  .history-header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px;
+  }
+
+  .history-header h2 {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.2em;
+    text-transform: uppercase; color: var(--text-dim);
+  }
+
+  .clear-btn {
+    font-family: 'Syne', sans-serif;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--text-dim);
+    background: none; border: none; cursor: pointer;
+    transition: color 0.2s;
+  }
+  .clear-btn:hover { color: var(--focus-text); }
+
+  .history-empty {
+    text-align: center; padding: 32px 0;
+    font-size: 13px; color: var(--text-dim);
+    letter-spacing: 0.05em;
+  }
+
+  .history-list {
+    display: flex; flex-direction: column; gap: 8px;
+  }
+
+  .history-item {
+    display: flex; align-items: center; gap: 12px;
+    padding: 13px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    animation: slideIn 0.3s cubic-bezier(0.4,0,0.2,1);
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .history-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--focus-text); flex-shrink: 0;
+  }
+
+  .history-text {
+    flex: 1;
+    font-family: 'DM Mono', monospace;
+    font-size: 13px; color: var(--text-mid);
+  }
+
+  .history-time {
+    font-family: 'DM Mono', monospace;
+    font-size: 12px; color: var(--text-dim);
+  }
+
+  /* ── DONE FLASH ── */
+  .flash {
+    position: fixed; inset: 0;
+    pointer-events: none; z-index: 100;
+    opacity: 0;
+    background: radial-gradient(circle at center, rgba(232,71,42,0.15) 0%, transparent 60%);
+  }
+  .flash.pop {
+    animation: flashPop 0.8s ease-out forwards;
+  }
+  .is-break .flash { background: radial-gradient(circle at center, rgba(42,190,170,0.15) 0%, transparent 60%); }
+
+  @keyframes flashPop {
+    0%   { opacity: 0; }
+    20%  { opacity: 1; }
+    100% { opacity: 0; }
+  }
+
+  /* ── RESPONSIVE ── */
+  @media (max-width: 360px) {
+    .app { padding: 24px 14px 40px; }
+    header { margin-bottom: 28px; }
+    .ring-wrap { width: 240px; height: 240px; }
+    .controls { gap: 10px; }
+    .btn-primary { padding: 13px 28px; }
+  }
+</style>
+</head>
+<body>
+<div id="flash" class="flash"></div>
+<div class="app" id="app">
+
+  <header>
+    <span class="logo">Pomodoro</span>
+    <button class="settings-btn" id="settingsToggle" title="Settings">⚙</button>
+  </header>
+
+  <div class="phase-badge" id="phaseBadge">Focus</div>
+
+  <!-- Ring Timer -->
+  <div class="ring-wrap">
+    <div class="ring-glow"></div>
+    <svg class="ring-svg" id="ringSvg" viewBox="0 0 100 100">
+      <circle class="ring-bg" cx="50" cy="50" r="44"/>
+      <circle class="ring-progress" id="ringProgress" cx="50" cy="50" r="44"/>
+    </svg>
+    <div class="ring-center">
+      <div class="countdown" id="countdown">25:00</div>
+      <div class="cycle-label" id="cycleLabel">Session 1</div>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div class="controls">
+    <button class="btn btn-primary" id="startBtn">Start</button>
+    <button class="btn btn-primary" id="testBtn" title="Start Test">Test</button>
+    <button class="btn btn-ghost" id="resetBtn">Reset</button>
+    <button class="btn btn-ghost" id="startBreakBtn" title="Start Break">Break</button>
+  </div>
+
+  <!-- Settings Backdrop -->
+  <div class="settings-backdrop" id="settingsBackdrop"></div>
+
+  <!-- Settings -->
+  <div class="settings-panel" id="settingsPanel">
+    <button class="settings-close" id="settingsClose" title="Close">✕</button>
+    <h3>Settings</h3>
+    <div class="setting-row">
+      <label>Focus</label>
+      <input type="range" id="focusRange" min="1" max="60" value="25" step="1">
+      <span class="setting-val" id="focusVal">25 min</span>
+    </div>
+    <div class="setting-row">
+      <label>Break</label>
+      <input type="range" id="breakRange" min="1" max="30" value="5" step="1">
+      <span class="setting-val" id="breakVal">5 min</span>
+    </div>
+    <div class="setting-row">
+      <label>Test</label>
+      <input type="range" id="testRange" min="1" max="60" value="10" step="1">
+      <span class="setting-val" id="testVal">10 min</span>
+    </div>
+  </div>
+
+  <!-- History -->
+  <div class="history-section">
+    <div class="history-header">
+      <h2>Today</h2>
+      <button class="clear-btn" id="clearBtn">Clear</button>
+    </div>
+    <div id="historyEmpty" class="history-empty">No sessions yet — start focusing!</div>
+    <div id="historyList" class="history-list"></div>
+  </div>
+
+</div>
+
+<script>
+// ── STATE ──────────────────────────────────────────────
+const STORAGE_KEY = 'pomodoro_history_v2';
+const SETTINGS_KEY = 'pomodoro_settings_v1';
+
+let focusMinutes = 25;
+let breakMinutes = 5;
+let testMinutes = 10;
+let phase = 'focus'; // 'focus' | 'break' | 'test'
+let running = false;
+let sessionCount = 0;
+let totalSeconds = focusMinutes * 60;
+let remaining = totalSeconds;
+let ticker = null;
+
+// ── DOM ────────────────────────────────────────────────
+const app = document.getElementById('app');
+const body = document.body;
+const countdown = document.getElementById('countdown');
+const cycleLabel = document.getElementById('cycleLabel');
+const phaseBadge = document.getElementById('phaseBadge');
+const startBtn = document.getElementById('startBtn');
+const testBtn = document.getElementById('testBtn');
+const resetBtn = document.getElementById('resetBtn');
+const startBreakBtn = document.getElementById('startBreakBtn');
+const ringProgress = document.getElementById('ringProgress');
+const flash = document.getElementById('flash');
+const settingsToggle = document.getElementById('settingsToggle');
+const settingsPanel = document.getElementById('settingsPanel');
+const settingsClose = document.getElementById('settingsClose');
+const settingsBackdrop = document.getElementById('settingsBackdrop');
+const focusRange = document.getElementById('focusRange');
+const breakRange = document.getElementById('breakRange');
+const testRange = document.getElementById('testRange');
+const focusVal = document.getElementById('focusVal');
+const breakVal = document.getElementById('breakVal');
+const testVal = document.getElementById('testVal');
+const historyEmpty = document.getElementById('historyEmpty');
+const historyList = document.getElementById('historyList');
+const clearBtn = document.getElementById('clearBtn');
+
+// ── RING MATH ──────────────────────────────────────────
+const R = 44;
+const CIRC = 2 * Math.PI * R;
+ringProgress.style.strokeDasharray = CIRC;
+
+function updateRing(ratio) {
+  // ratio 1 = full, 0 = empty
+  const offset = CIRC * (1 - ratio);
+  ringProgress.style.strokeDashoffset = offset;
+}
+
+// ── FORMAT ─────────────────────────────────────────────
+function fmt(secs) {
+  const m = Math.floor(secs / 60).toString().padStart(2, '0');
+  const s = (secs % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function fmtTime(date) {
+  let h = date.getHours();
+  const m = date.getMinutes().toString().padStart(2, '0');
+  const ampm = h >= 12 ? 'pm' : 'am';
+  h = h % 12 || 12;
+  return `${h}:${m}${ampm}`;
+}
+
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
+}
+
+// ── RENDER ─────────────────────────────────────────────
+function render() {
+  countdown.textContent = fmt(remaining);
+  updateRing(remaining / totalSeconds);
+  phaseBadge.textContent = phase === 'focus' ? 'Focus' : (phase === 'break' ? 'Break' : 'Test');
+  cycleLabel.textContent = `Session ${sessionCount + 1}`;
+
+  // Body / app class
+  body.classList.toggle('is-break', phase === 'break');
+  body.classList.toggle('is-test', phase === 'test');
+  app.classList.toggle('is-break', phase === 'break');
+  app.classList.toggle('is-test', phase === 'test');
+  app.classList.toggle('paused', !running && remaining < totalSeconds);
+
+  startBtn.textContent = running ? 'Pause' : (remaining < totalSeconds ? 'Resume' : 'Start');
+}
+
+// ── AUDIO ──────────────────────────────────────────────
+function playDone() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const times = [0, 0.18, 0.36];
+    const freqs = phase === 'focus' ? [880, 1100, 1320] : (phase === 'break' ? [660, 550, 440] : [1320, 1500, 1700]);
+    times.forEach((t, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.type = 'sine';
+      osc.frequency.value = freqs[i];
+      gain.gain.setValueAtTime(0, ctx.currentTime + t);
+      gain.gain.linearRampToValueAtTime(0.18, ctx.currentTime + t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.35);
+      osc.start(ctx.currentTime + t);
+      osc.stop(ctx.currentTime + t + 0.4);
+    });
+  } catch(e) {}
+}
+
+// ── FLASH ──────────────────────────────────────────────
+function doFlash() {
+  flash.classList.remove('pop');
+  void flash.offsetWidth;
+  flash.classList.add('pop');
+}
+
+// ── HISTORY ────────────────────────────────────────────
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const obj = JSON.parse(raw);
+    const key = todayKey();
+    return (obj.date === key) ? (obj.sessions || []) : [];
+  } catch { return []; }
+}
+
+function saveHistory(sessions) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ date: todayKey(), sessions }));
+}
+
+function addHistoryEntry(duration, type = 'focus') {
+  const sessions = loadHistory();
+  sessions.push({ duration, time: Date.now(), type });
+  saveHistory(sessions);
+  renderHistory();
+}
+
+function renderHistory() {
+  const sessions = loadHistory();
+  if (sessions.length === 0) {
+    historyEmpty.style.display = '';
+    historyList.innerHTML = '';
+    return;
+  }
+  historyEmpty.style.display = 'none';
+  historyList.innerHTML = sessions.map((s, i) => {
+    const t = fmtTime(new Date(s.time));
+    const type = s.type || 'focus';
+    const label = type === 'focus' ? 'focus' : (type === 'break' ? 'break' : 'test');
+    const color = type === 'focus' ? 'var(--focus-text)' : (type === 'break' ? 'var(--break-text)' : 'var(--focus-text)');
+    return `
+      <div class="history-item">
+        <div class="history-dot" style="background: ${color}"></div>
+        <div class="history-text">✓ ${fmt(s.duration)} ${label}</div>
+        <div class="history-time">${t}</div>
+      </div>`;
+  }).join('');
+}
+
+// ── TICK ───────────────────────────────────────────────
+function tick() {
+  if (remaining <= 0) {
+    phaseComplete();
+    return;
+  }
+  remaining--;
+  render();
+}
+
+function phaseComplete() {
+  clearInterval(ticker);
+  running = false;
+  playDone();
+  doFlash();
+
+  // record completed session with its type
+  const completedDuration = (phase === 'focus') ? focusMinutes * 60 : (phase === 'break' ? breakMinutes * 60 : testMinutes * 60);
+  addHistoryEntry(completedDuration, phase);
+
+  // transition to next phase
+  if (phase === 'focus') {
+    sessionCount++;
+    phase = 'break';
+    totalSeconds = breakMinutes * 60;
+  } else {
+    // for break or test, return to focus
+    phase = 'focus';
+    totalSeconds = focusMinutes * 60;
+  }
+
+  remaining = totalSeconds;
+  render();
+
+  // Auto-start next phase
+  setTimeout(() => {
+    running = true;
+    ticker = setInterval(tick, 1000);
+    render();
+  }, 1200);
+}
+
+// ── CONTROLS ───────────────────────────────────────────
+startBtn.addEventListener('click', () => {
+  if (running) {
+    clearInterval(ticker);
+    running = false;
+  } else {
+    running = true;
+    ticker = setInterval(tick, 1000);
+  }
+  render();
+});
+
+testBtn.addEventListener('click', () => {
+  clearInterval(ticker);
+  phase = 'test';
+  totalSeconds = testMinutes * 60;
+  remaining = totalSeconds;
+  running = true;
+  ticker = setInterval(tick, 1000);
+  render();
+});
+
+startBreakBtn.addEventListener('click', () => {
+  clearInterval(ticker);
+  phase = 'break';
+  totalSeconds = breakMinutes * 60;
+  remaining = totalSeconds;
+  running = true;
+  ticker = setInterval(tick, 1000);
+  render();
+});
+
+resetBtn.addEventListener('click', () => {
+  clearInterval(ticker);
+  running = false;
+  phase = 'focus';
+  totalSeconds = focusMinutes * 60;
+  remaining = totalSeconds;
+  render();
+});
+
+// ── SETTINGS ───────────────────────────────────────────
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return;
+    const s = JSON.parse(raw);
+    if (s.focus) focusMinutes = s.focus;
+    if (s.break) breakMinutes = s.break;
+    if (s.test) testMinutes = s.test;
+    focusRange.value = focusMinutes;
+    breakRange.value = breakMinutes;
+    if (testRange) testRange.value = testMinutes;
+    focusVal.textContent = `${focusMinutes} min`;
+    breakVal.textContent = `${breakMinutes} min`;
+    if (testVal) testVal.textContent = `${testMinutes} min`;
+  } catch {}
+}
+
+function saveSettings() {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ focus: focusMinutes, break: breakMinutes, test: testMinutes }));
+}
+
+settingsToggle.addEventListener('click', () => {
+  settingsPanel.classList.toggle('open');
+  settingsBackdrop.classList.toggle('open');
+});
+
+settingsClose.addEventListener('click', () => {
+  settingsPanel.classList.remove('open');
+  settingsBackdrop.classList.remove('open');
+});
+
+// Close settings when clicking the backdrop
+settingsBackdrop.addEventListener('click', () => {
+  settingsPanel.classList.remove('open');
+  settingsBackdrop.classList.remove('open');
+});
+
+focusRange.addEventListener('input', () => {
+  focusMinutes = parseInt(focusRange.value);
+  focusVal.textContent = `${focusMinutes} min`;
+  saveSettings();
+  if (!running && phase === 'focus') {
+    totalSeconds = focusMinutes * 60;
+    remaining = totalSeconds;
+    render();
+  }
+});
+
+breakRange.addEventListener('input', () => {
+  breakMinutes = parseInt(breakRange.value);
+  breakVal.textContent = `${breakMinutes} min`;
+  saveSettings();
+  if (!running && phase === 'break') {
+    totalSeconds = breakMinutes * 60;
+    remaining = totalSeconds;
+    render();
+  }
+});
+
+if (testRange) {
+  testRange.addEventListener('input', () => {
+    testMinutes = parseInt(testRange.value);
+    testVal.textContent = `${testMinutes} min`;
+    saveSettings();
+    if (!running && phase === 'test') {
+      totalSeconds = testMinutes * 60;
+      remaining = totalSeconds;
+      render();
+    }
+  });
+}
+
+clearBtn.addEventListener('click', () => {
+  saveHistory([]);
+  renderHistory();
+});
+
+// ── INIT ───────────────────────────────────────────────
+loadSettings();
+totalSeconds = focusMinutes * 60;
+remaining = totalSeconds;
+render();
+renderHistory();
+</script>
+</body>
+</html>
