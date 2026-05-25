@@ -9,6 +9,7 @@ A minimal, polished Pomodoro timer with real-time countdown, audio cues, and dai
 2. Open `pomodoro.html` directly in your browser (double-click the file, or right-click → Open with Browser)
 3. Start using the timer
 
+
 ### Option 2: Local Server (Recommended for consistency)
 ```bash
 # Using Python 3
@@ -21,6 +22,11 @@ python -m SimpleHTTPServer 8000
 npx http-server
 ```
 Then open `http://localhost:8000` in your browser.
+
+### Option 3: Vercel deployed
+1. Click on **https://pomodoroo-wy76.vercel.app/**
+
+
 
 ## Features
 
